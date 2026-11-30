@@ -201,7 +201,7 @@ export default function RepartoPage() {
     for (const l of lineasCobro) cobrado[l.cubo] += l.computa;
 
     const lineasGasto = audGastos.map((g) => {
-      const excluido = g.categorias?.es_inversion ? "inversión" : esNomina(g) ? "nómina" : null;
+      const excluido = g.categorias?.es_inversion ? "inversión" : esNomina(g) ? (g.categorias?.es_retirada ? "retirada socios" : "fuera del reparto") : null;
       const cubo = g.imputado_a === "luis" || g.imputado_a === "david" ? g.imputado_a : "centro";
       return { ...g, excluido, cubo: cubo as "luis" | "david" | "centro" };
     });
@@ -209,7 +209,7 @@ export default function RepartoPage() {
     const ivaSop = { luis: 0, david: 0, centro: 0 };
     const irpf = { luis: 0, david: 0, centro: 0 };
     for (const g of lineasGasto) {
-      if (!g.excluido) gasto[g.cubo] += Number(g.total);
+      if (!g.excluido) gasto[g.cubo] += Number(g.total) - Number(g.irpf_soportado); // lo pagado al proveedor; la retención va en su columna, una sola vez (igual que la vista)
       if (g.deducible) ivaSop[g.cubo] += Number(g.iva_soportado);
       irpf[g.cubo] += Number(g.irpf_soportado);
     }
