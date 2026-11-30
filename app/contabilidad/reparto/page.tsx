@@ -82,13 +82,15 @@ export default function RepartoPage() {
   const [audFacturas, setAudFacturas] = useState<AudFactura[]>([]);
   const [audCargando, setAudCargando] = useState(false);
   const [verGuia, setVerGuia] = useState(false);
+  const [provision, setProvision] = useState<{ total: number; iva: number; irpfLocal: number; m130: number; trim: number } | null>(null);
 
   const cargar = useCallback(async () => {
-    const [r, inv, c, rp] = await Promise.all([
+    const [r, inv, c, rp, decl] = await Promise.all([
       supabase.from("v_reparto_beneficios").select("*").order("mes"),
       supabase.from("v_inversion_mensual").select("*").order("mes"),
       supabase.from("v_pagos_colaboradores").select("*").order("mes"),
       supabase.from("reparto_pagos").select("mes, persona, importe"),
+      supabase.from("v_impuestos_declaracion").select("anyo, trim, iva_resultado, irpf_retenciones, beneficio"),
     ]);
     if (r.error) {
       setDisponible(false);
@@ -99,6 +101,15 @@ export default function RepartoPage() {
     setFilas((r.data as FilaReparto[]) ?? []);
     setInversiones((inv.data as FilaInversion[]) ?? []);
     setColab((c.data as FilaColab[]) ?? []);
+    // Hacienda este trimestre (estimación): no se provisiona en el reparto, se descuenta cuando se paga.
+    // Se muestra para tenerlo presente al retirar.
+    const hoy = new Date(); const trimHoy = Math.floor(hoy.getMonth() / 3) + 1;
+    let pIva = 0, pIrpf = 0, p130 = 0;
+    for (const d of (decl.data as { anyo: number; trim: number; iva_resultado: number; irpf_retenciones: number; beneficio: number }[]) ?? []) {
+      if (d.anyo !== hoy.getFullYear() || d.trim !== trimHoy) continue;
+      pIva += Math.max(0, Number(d.iva_resultado)); pIrpf += Number(d.irpf_retenciones); p130 += 0.2 * Math.max(0, Number(d.beneficio));
+    }
+    setProvision({ total: pIva + pIrpf + p130, iva: pIva, irpfLocal: pIrpf, m130: p130, trim: trimHoy });
     const map = new Map<string, number | null>();
     for (const x of (rp.data as { mes: string; persona: string; importe: number | null }[]) ?? [])
       map.set(`${x.mes.slice(0, 7)}-${x.persona}`, x.importe === null ? null : Number(x.importe));
@@ -224,7 +235,8 @@ export default function RepartoPage() {
       centro: Math.max(0, ivaRep.centro - ivaSop.centro),
     };
     const beneficio = (s: "luis" | "david") =>
-      cobrado[s] + cobrado.centro / 2 - (ivaNeto[s] + irpf[s] + gasto[s]) - (ivaNeto.centro + irpf.centro + gasto.centro) / 2;
+      // Caja: lo cobrado menos lo pagado. IVA e IRPF NO se provisionan: restan cuando se pagan a Hacienda (gasto "Impuestos").
+      cobrado[s] + cobrado.centro / 2 - gasto[s] - gasto.centro / 2;
     return { lineasCobro, lineasGasto, cobrado, gasto, ivaRep, ivaSop, ivaNeto, irpf, beneficio };
   }, [audMes, audCobros, audGastos, audFacturas]);
 
@@ -343,6 +355,13 @@ export default function RepartoPage() {
         {stat("Pendiente a colaboradores", eurEntero(totalColab), totalColab <= 0 ? "text-emerald-400" : "text-sky-400", "Alex y empleados · descuenta lo pagado")}
         {stat("Hucha (saldo)", eurEntero(huchaSaldo), huchaSaldo < 0 ? "text-red-400" : "text-white", "20% acum. − inversión")}
       </div>
+
+      {provision && provision.total > 0 && (
+        <div className="mb-5 rounded-xl border border-amber-900 bg-amber-950/20 px-4 py-3 text-sm">
+          <p className="font-black text-amber-300">Hacienda este trimestre ≈ {eurEntero(provision.total)} <span className="text-xs font-normal text-amber-500/80">(IVA {eurEntero(provision.iva)} · retenciones alquiler {eurEntero(provision.irpfLocal)} · pago fraccionado 130 {eurEntero(provision.m130)})</span></p>
+          <p className="text-xs text-zinc-400">No se descuenta del reparto hasta que se paga (día 20 de {["enero", "abril", "julio", "octubre"][provision.trim % 4]}): ese mes la nómina saldrá más baja. Tenedlo presente al retirar. Detalle y estimación por titular en <a href="/contabilidad/impuestos" className="font-bold text-amber-300 hover:underline">Impuestos</a>.</p>
+        </div>
+      )}
 
       {/* Detalle por mes (tabla compacta) */}
       {meses.length === 0 ? (
@@ -606,8 +625,8 @@ export default function RepartoPage() {
                 <tbody>
                   {([
                     ["+ Cobrado", auditoria.cobrado.luis, auditoria.cobrado.david, auditoria.cobrado.centro, "text-emerald-400"],
-                    ["− IVA neto a reservar", auditoria.ivaNeto.luis, auditoria.ivaNeto.david, auditoria.ivaNeto.centro, "text-zinc-400"],
-                    ["− IRPF soportado", auditoria.irpf.luis, auditoria.irpf.david, auditoria.irpf.centro, "text-zinc-400"],
+                    ["ⓘ IVA neto (no se resta: cuenta cuando se paga)", auditoria.ivaNeto.luis, auditoria.ivaNeto.david, auditoria.ivaNeto.centro, "text-zinc-400"],
+                    ["ⓘ IRPF retenido (no se resta: va en el gasto pagado)", auditoria.irpf.luis, auditoria.irpf.david, auditoria.irpf.centro, "text-zinc-400"],
                     ["− Gastos (sin inversión ni nóminas)", auditoria.gasto.luis, auditoria.gasto.david, auditoria.gasto.centro, "text-red-400"],
                   ] as [string, number, number, number, string][]).map(([n, l, d, c, cls]) => (
                     <tr key={n} className="border-b border-zinc-800/50">

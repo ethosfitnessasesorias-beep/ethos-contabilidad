@@ -169,8 +169,8 @@ export default function PyGPage() {
     const origen = { online: Array(12).fill(0), gym: Array(12).fill(0), teorico: Array(12).fill(0), nominaTeorica: Array(12).fill(0) };
     for (const r of reparto) {
       const m = new Date(r.mes + "T00:00:00").getMonth();
-      origen.online[m] += Number(r.cobrado_propio) - Number(r.iva_propio) - Number(r.irpf_propio) - Number(r.gasto_propio);
-      origen.gym[m] += Number(r.cobrado_ethos) - Number(r.iva_ethos) - Number(r.irpf_ethos) - Number(r.gasto_ethos);
+      origen.online[m] += Number(r.cobrado_propio) - Number(r.gasto_propio); // caja: IVA/IRPF restan cuando se pagan
+      origen.gym[m] += Number(r.cobrado_ethos) - Number(r.gasto_ethos);
       origen.teorico[m] += Number(r.beneficio);
       origen.nominaTeorica[m] += 0.8 * Math.max(0, Number(r.beneficio)); // nómina teórica = 80% del beneficio positivo de cada socio
     }
