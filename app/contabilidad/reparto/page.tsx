@@ -705,11 +705,11 @@ export default function RepartoPage() {
                       }`}>{g.cubo}</span>
                       <span className="min-w-0 flex-1 truncate text-zinc-300">{g.concepto} <span className="text-zinc-600">· {g.categorias?.nombre}</span></span>
                       {g.excluido && (
-                        <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] font-bold text-zinc-500" title={g.excluido === "inversión" ? "La inversión sale de la hucha, no del beneficio del mes" : "Las nóminas son el propio reparto: no restan como gasto"}>
+                        <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] font-bold text-zinc-500" title={g.excluido === "inversión" ? "La inversión sale de la hucha, no del beneficio del mes" : g.excluido === "retirada socios" ? "Las retiradas son el propio reparto: no restan como gasto" : "Pago a colaborador: su parte ya se netó con el 70/30 del ingreso"}>
                           {g.excluido} · no resta
                         </span>
                       )}
-                      <span className={`w-20 shrink-0 text-right font-bold tabular-nums ${g.excluido ? "text-zinc-600 line-through" : "text-zinc-200"}`}>{eur(Number(g.total))}</span>
+                      <span className={`shrink-0 text-right font-bold tabular-nums ${g.excluido ? "text-zinc-600 line-through" : "text-zinc-200"}`} title={Number(g.irpf_soportado) > 0 ? `Total ${eur(Number(g.total))} − retención IRPF ${eur(Number(g.irpf_soportado))} (va a Hacienda al liquidar el trimestre)` : undefined}>{eur(Number(g.total) - Number(g.irpf_soportado))}{Number(g.irpf_soportado) > 0 && <span className="ml-1 text-[9px] font-normal text-zinc-500">({eur(Number(g.total))} − {eur(Number(g.irpf_soportado))} ret.)</span>}</span>
                     </div>
                   ))}
               </div>
