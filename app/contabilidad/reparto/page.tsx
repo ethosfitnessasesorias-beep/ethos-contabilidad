@@ -268,8 +268,8 @@ export default function RepartoPage() {
   const totalAnyo = useMemo(() => {
     let nomLuis = 0, nomDavid = 0;
     for (const [, par] of meses) {
-      nomLuis += Math.max(0, nomina(Number(par.luis?.beneficio ?? 0)));
-      nomDavid += Math.max(0, nomina(Number(par.david?.beneficio ?? 0)));
+      nomLuis += (par.luis?.mes ? pagados.get(`${par.luis.mes.slice(0, 7)}-luis`) : null) ?? Math.max(0, nomina(Number(par.luis?.beneficio ?? 0)));
+      nomDavid += (par.david?.mes ? pagados.get(`${par.david.mes.slice(0, 7)}-david`) : null) ?? Math.max(0, nomina(Number(par.david?.beneficio ?? 0)));
     }
     return { nomLuis, nomDavid };
   }, [meses]);
@@ -420,7 +420,8 @@ export default function RepartoPage() {
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-2 text-right text-[13px] font-bold tabular-nums text-emerald-400">
-                        {eur(nom)}
+                        {eur(nomMostrada)}
+                        {pagadoImp !== null && Math.abs(pagadoImp - nom) > 0.5 && <span className="ml-1.5 text-[9px] font-normal text-zinc-500" title="Lo que marca la regla actual; el mes está cerrado en lo retirado">pagado · teórico {eur(nom)}</span>}
                         {ben <= 0 && <span className="ml-1.5 text-[9px] font-normal text-zinc-600">sin beneficio</span>}
                       </td>
                       <td className="whitespace-nowrap px-4 py-2 text-right text-[12px] tabular-nums text-sky-400/90">{eur(huc)}</td>
