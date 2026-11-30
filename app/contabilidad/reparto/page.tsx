@@ -403,6 +403,9 @@ export default function RepartoPage() {
                   if (!f) return [];
                   const ben = Number(f.beneficio);
                   const nom = nomina(ben);
+                  // Mes pagado: queda congelado en lo retirado (Libro). El teórico de la regla actual solo es referencia.
+                  const pagadoImp = pagados.get(`${mes.slice(0, 7)}-${socio}`) ?? null;
+                  const nomMostrada = pagadoImp !== null ? pagadoImp : nom;
                   const huc = aHucha(ben);
                   const clave = `${mes}-${socio}`;
                   const pagadoTick = pagados.has(`${mes.slice(0, 7)}-${socio}`);
