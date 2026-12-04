@@ -69,6 +69,24 @@ export default function GestionClientesPage() {
   const mesISO = (mesIdx: number) => `${anyo}-${String(mesIdx + 1).padStart(2, "0")}-01`;
   const clave = (filaId: number, mesIdx: number) => `${filaId}-${mesIdx}`;
 
+  // Meses que ocupa VISIBLEMENTE un bloque: su span, cortado en diciembre y justo antes del
+  // primer mes que tenga marca propia (una marca nunca queda tapada por un bloque).
+  const spanVis = (filaId: number, mesIdx: number) => {
+    const cel = celdas.get(clave(filaId, mesIdx));
+    let span = cel?.span && cel.span > 1 ? Math.min(cel.span, 12 - mesIdx) : 1;
+    for (let j = 1; j < span; j++) if (celdas.has(clave(filaId, mesIdx + j))) { span = j; break; }
+    return span;
+  };
+  // Inicio del bloque que cubre un mes SIN marca propia (null si no está dentro de ninguno).
+  const bloqueQueCubre = (filaId: number, mesIdx: number) => {
+    if (celdas.has(clave(filaId, mesIdx))) return null;
+    for (let s0 = mesIdx - 1; s0 >= 0; s0--) {
+      const b = celdas.get(clave(filaId, s0));
+      if (b) return b.span > 1 && s0 + spanVis(filaId, s0) > mesIdx ? s0 : null;
+    }
+    return null;
+  };
+
   const enSeleccion = (fi: number, mi: number) => {
     if (!selIni || !selFin) return false;
     return fi >= Math.min(selIni.fi, selFin.fi) && fi <= Math.max(selIni.fi, selFin.fi) &&
@@ -224,9 +242,11 @@ export default function GestionClientesPage() {
     setObjBarra(prim?.objetivo ? String(prim.objetivo) : "");
     const nMeses = Math.abs(selFin.mi - selIni.mi) + 1;
     setNotaBarra(prim?.nota ?? (nMeses === 3 ? "Trimestral" : nMeses === 6 ? "Semestral" : nMeses === 12 ? "Anual" : ""));
-    // Unir solo si ya era un bloque; si no, desactivado por defecto para no crear
-    // bloques sin querer al arrastrar varios meses (cada mes mantiene su importe).
-    setUnir((prim?.span ?? 1) > 1);
+    // Unir solo si ya era un bloque (o si la selección, en una sola fila, arranca en uno);
+    // si no, desactivado por defecto para no crear bloques sin querer al arrastrar varios meses.
+    const filasSel = new Set(cs.map((x) => x.filaId));
+    const arrancaEnBloque = filasSel.size === 1 && (celdas.get(clave(cs[0].filaId, Math.min(selIni.mi, selFin.mi)))?.span ?? 1) > 1;
+    setUnir((prim?.span ?? 1) > 1 || arrancaEnBloque);
     setBarra({ celdas: cs });
   }
   finRef.current = finArrastre;
@@ -234,10 +254,16 @@ export default function GestionClientesPage() {
   async function aplicar(modo: "importe" | "no_pagado" | "baja" | "borrar") {
     if (!barra) return;
     if (modo === "borrar") {
-      // Borra la celda; y por si era un bloque unido, limpia también los meses que cubría.
+      // Borra la celda; si era un bloque unido, limpia también los meses que cubre (solo los visibles:
+      // una marca posterior no se toca). Si el mes está DENTRO de un bloque, el bloque termina justo antes.
       for (const cel of barra.celdas) {
-        const sp = celdas.get(clave(cel.filaId, cel.mesIdx))?.span ?? 1;
-        for (let m = cel.mesIdx; m < cel.mesIdx + sp; m++) await supabase.from("pagos_cobros_marcas").delete().eq("fila_id", cel.filaId).eq("mes", mesISO(m));
+        if (celdas.has(clave(cel.filaId, cel.mesIdx))) {
+          const sp = spanVis(cel.filaId, cel.mesIdx);
+          for (let m = cel.mesIdx; m < cel.mesIdx + sp; m++) await supabase.from("pagos_cobros_marcas").delete().eq("fila_id", cel.filaId).eq("mes", mesISO(m));
+        } else {
+          const s0 = bloqueQueCubre(cel.filaId, cel.mesIdx);
+          if (s0 != null) await supabase.from("pagos_cobros_marcas").update({ span: cel.mesIdx - s0 }).eq("fila_id", cel.filaId).eq("mes", mesISO(s0));
+        }
       }
     } else {
       const impTecleado = Math.round((Number(impBarra.replace(",", ".")) || 0) * 100) / 100;
@@ -251,13 +277,8 @@ export default function GestionClientesPage() {
       // Escribir dentro de un bloque unido lo acorta: el bloque termina justo antes de la casilla escrita,
       // así una marca nunca queda oculta debajo de otro bloque.
       for (const cel of barra.celdas) {
-        for (let s0 = cel.mesIdx - 1; s0 >= 0; s0--) {
-          const b = celdas.get(clave(cel.filaId, s0));
-          if (b && b.span > 1 && s0 + b.span > cel.mesIdx) {
-            await supabase.from("pagos_cobros_marcas").update({ span: cel.mesIdx - s0 }).eq("fila_id", cel.filaId).eq("mes", mesISO(s0));
-            break;
-          }
-        }
+        const s0 = bloqueQueCubre(cel.filaId, cel.mesIdx);
+        if (s0 != null) await supabase.from("pagos_cobros_marcas").update({ span: cel.mesIdx - s0 }).eq("fila_id", cel.filaId).eq("mes", mesISO(s0));
       }
 
       if (unir) {
@@ -267,11 +288,14 @@ export default function GestionClientesPage() {
         for (const cel of barra.celdas) { const a = porFila.get(cel.filaId) ?? []; a.push(cel.mesIdx); porFila.set(cel.filaId, a); }
         for (const [fid, meses] of porFila) {
           const mn = Math.min(...meses), mx = Math.max(...meses);
+          // Una sola casilla sobre un bloque ya existente: se conserva su tamaño visible
+          // (antes, cambiar el importe de un bloque lo dejaba en 1 mes y el resto quedaba vacío).
+          const spanFinal = meses.length === 1 ? spanVis(fid, mn) : mx - mn + 1;
           const previo = celdas.get(clave(fid, mn))?.importe ?? 0;
           const imp = modo === "importe" ? impTecleado : modo === "baja" ? 0 : (impTecleado > 0 ? impTecleado : previo);
-          for (let m = mn + 1; m <= mx; m++) await supabase.from("pagos_cobros_marcas").delete().eq("fila_id", fid).eq("mes", mesISO(m));
+          for (let m = mn + 1; m < mn + spanFinal; m++) await supabase.from("pagos_cobros_marcas").delete().eq("fila_id", fid).eq("mes", mesISO(m));
           const { error } = await supabase.from("pagos_cobros_marcas").upsert(
-            { fila_id: fid, mes: mesISO(mn), estado, importe: imp, nota, span: mx - mn + 1, objetivo, actualizado_en: new Date().toISOString() },
+            { fila_id: fid, mes: mesISO(mn), estado, importe: imp, nota, span: spanFinal, objetivo, actualizado_en: new Date().toISOString() },
             { onConflict: "fila_id,mes" });
           if (error) return setError(error.message);
         }
@@ -346,6 +370,7 @@ export default function GestionClientesPage() {
         <b className="text-sky-400">Hoja de clientes.</b> Pincha una casilla (o arrastra varias para juntar un periodo) y escribe el <b>importe</b>.
         <span className="text-emerald-400"> Verde = cobrado</span> (suma al facturado) · <span className="text-amber-400">ámbar = debe</span> (recordatorio, no suma).
         <b> Cobro parcial</b>: pon lo cobrado y, en «Total», lo que debía; verás <span className="text-emerald-400">300</span><span className="text-amber-400">+300</span> (falta 300).
+        <b> Bloques</b> (trimestral, anual…): pincha el primer mes para cambiar el importe sin romperlo; pincha un mes de dentro para escribir ahí (el bloque se acorta).
         Los totales por entrenador y por mes salen solos. Esquema visual vuestro: <b>no afecta a la contabilidad</b>.
       </div>
 
@@ -441,43 +466,69 @@ export default function GestionClientesPage() {
                 {(() => {
                   const tds: React.ReactNode[] = [];
                   for (let i = 0; i < 12; i++) {
-                  // idx: mes real de esta celda. El bucle avanza i por el colSpan DESPUÉS de crear los handlers;
-                  // sin esta copia, pinchar un bloque unido escribía en su ÚLTIMO mes (bug Júlia: nov → dic).
+                  // idx: mes real de esta casilla (el bucle avanza i por el span después de crear los handlers).
                   const idx = i;
                   const cel = celdas.get(clave(f.id, i));
-                  let span = cel?.span && cel.span > 1 ? Math.min(cel.span, 12 - idx) : 1;
-                  // Un bloque nunca tapa un mes que tiene su propia marca: se acorta para que nada quede oculto.
-                  for (let j = 1; j < span; j++) if (celdas.has(clave(f.id, idx + j))) { span = j; break; }
+                  const span = spanVis(f.id, i);
+                  const unido = span > 1;
                   const sel = enSeleccion(fi, i);
                   const pagado = cel?.estado === "pagado" && cel.importe > 0;
+                  // Marcado como cobrado pero sin importe (marcas antiguas): se ve con ✓ para que no parezca vacío.
+                  const pagadoSinImporte = cel?.estado === "pagado" && !(cel.importe > 0);
                   const debe = cel?.estado === "no_pagado";
                   const esBaja = cel?.estado === "baja";
-                  const bg = pagado ? "bg-emerald-900/50" : debe ? "bg-amber-900/40" : esBaja ? "bg-zinc-800/60" : "";
+                  const bg = pagado || pagadoSinImporte ? "bg-emerald-900/50" : debe ? "bg-amber-900/40" : esBaja ? "bg-zinc-800/60" : "";
                   const borde = sel ? "ring-1 ring-inset ring-sky-400 bg-sky-500/20" : "";
                   const baja = esBaja || (bajaEnMes(c, i) && !cel);
-                  const unido = span > 1;
                   // Cobro parcial: pagó importe de un total (objetivo) mayor → falta la diferencia.
                   const falta = pagado && cel!.objetivo && cel!.objetivo > cel!.importe ? cel!.objetivo - cel!.importe : 0;
                   const importeTxt = pagado
                     ? (falta > 0
                         ? <span className="tabular-nums"><span className="text-emerald-300">{n2(cel!.importe)}</span><span className="text-amber-400"> +{n2(falta)}</span></span>
                         : <span className="tabular-nums text-emerald-300">{n2(cel!.importe)}</span>)
-                    : debe
-                      ? (cel!.importe > 0 ? <span className="tabular-nums text-amber-400">{n2(cel!.importe)}</span> : <span className="text-amber-400">✕</span>)
-                      : baja ? <span className={`text-[9px] font-bold uppercase ${esBaja ? "text-zinc-400" : "text-zinc-700"}`}>baja</span> : <span className="text-zinc-800">·</span>;
+                    : pagadoSinImporte
+                      ? <span className="font-bold text-emerald-400">✓</span>
+                      : debe
+                        ? (cel!.importe > 0 ? <span className="tabular-nums text-amber-400">{n2(cel!.importe)}</span> : <span className="text-amber-400">✕</span>)
+                        : baja ? <span className={`text-[9px] font-bold uppercase ${esBaja ? "text-zinc-400" : "text-zinc-700"}`}>baja</span> : <span className="text-zinc-800">·</span>;
                   const contenido = unido
-                    ? <span className="flex items-center justify-center gap-1">{importeTxt}{cel?.nota && <span className="text-[9px] font-semibold uppercase text-emerald-500/70">{cel.nota}</span>}</span>
+                    ? <span className="flex items-center gap-1 whitespace-nowrap">{importeTxt}{cel?.nota && <span className="text-[9px] font-semibold uppercase text-emerald-500/70">{cel.nota}</span>}</span>
                     : importeTxt;
+                  const titulo = debe
+                    ? `Debe${cel!.importe > 0 ? ` ${n2(cel!.importe)} €` : ""}${cel!.nota ? ` · ${cel!.nota}` : ""}`
+                    : pagadoSinImporte
+                      ? `Marcado como cobrado sin importe${cel!.nota ? ` · ${cel!.nota}` : ""}. Pincha y pon el importe.`
+                      : falta > 0
+                        ? `Cobrado ${n2(cel!.importe)} € de ${n2(cel!.objetivo!)} € · Falta ${n2(falta)} €${cel!.nota ? ` · ${cel!.nota}` : ""}`
+                        : unido
+                          ? `${cel!.nota ?? "Bloque"} · ${MESES[idx]}–${MESES[idx + span - 1]} (${span} meses)${cel!.importe > 0 ? ` · ${n2(cel!.importe)} €` : ""}. Pincha para editar el bloque.`
+                          : (cel?.nota ?? "Pincha o arrastra para poner importe");
                   tds.push(
-                    <td key={i} colSpan={unido ? span : undefined}
+                    <td key={i}
                       onMouseDown={(e) => { e.preventDefault(); inicioArrastre(fi, idx); }}
                       onMouseEnter={() => entraArrastre(fi, idx)}
-                      title={debe ? `Debe${cel!.importe > 0 ? ` ${n2(cel!.importe)} €` : ""}${cel!.nota ? ` · ${cel!.nota}` : ""}` : falta > 0 ? `Cobrado ${n2(cel!.importe)} € de ${n2(cel!.objetivo!)} € · Falta ${n2(falta)} €${cel!.nota ? ` · ${cel!.nota}` : ""}` : unido ? `${cel!.nota ?? "Bloque"} · ${span} meses${cel!.importe > 0 ? ` · ${n2(cel!.importe)} €` : ""}` : (cel?.nota ?? "Pincha o arrastra para poner importe")}
-                      className={`cursor-cell px-1 py-1.5 text-right ${bg} ${falta > 0 ? "border-b-2 border-amber-600/70" : ""} ${borde} ${unido ? "border-x border-emerald-700/40 text-center" : ""} ${i === mesActualIdx && !bg ? "bg-zinc-900/40" : ""}`}>
+                      title={titulo}
+                      className={`cursor-cell px-1 py-1.5 ${bg} ${falta > 0 ? "border-b-2 border-amber-600/70" : ""} ${borde} ${unido ? "border-l border-emerald-700/40 text-left" : "text-right"} ${i === mesActualIdx && !bg ? "bg-zinc-900/40" : ""}`}>
                       {contenido}
                     </td>
                   );
-                  if (span > 1) i += span - 1;
+                  // Meses cubiertos por el bloque: cada uno es su propia casilla, pintada como continuación.
+                  // Se puede pinchar para escribir ahí (el bloque se acorta hasta el mes anterior).
+                  for (let j = 1; j < span; j++) {
+                    const mj = idx + j;
+                    const selJ = enSeleccion(fi, mj);
+                    const guion = pagado || pagadoSinImporte ? "text-emerald-700/60" : debe ? "text-amber-700/60" : "text-zinc-600";
+                    tds.push(
+                      <td key={mj}
+                        onMouseDown={(e) => { e.preventDefault(); inicioArrastre(fi, mj); }}
+                        onMouseEnter={() => entraArrastre(fi, mj)}
+                        title={`${MESES[mj]}: dentro del bloque ${MESES[idx]}–${MESES[idx + span - 1]}${cel!.nota ? ` (${cel!.nota})` : ""}${cel!.importe > 0 ? ` · ${n2(cel!.importe)} €` : ""}. Pincha para escribir aquí: el bloque terminará en ${MESES[mj - 1]}.`}
+                        className={`cursor-cell px-1 py-1.5 text-center ${bg} ${selJ ? "ring-1 ring-inset ring-sky-400 bg-sky-500/20" : ""} ${j === span - 1 ? "border-r border-emerald-700/40" : ""}`}>
+                        <span className={guion}>—</span>
+                      </td>
+                    );
+                  }
+                  i += span - 1;
                   }
                   return tds;
                 })()}
